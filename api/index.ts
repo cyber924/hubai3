@@ -64,13 +64,13 @@ const adminEmails=['cyber924@naver.com','sbpark0613@gmail.com'];
 function shouldFallback(error:any) {
   const code=Number(error?.status??error?.code??error?.error?.code);
   const msg=String(error?.message||'');
-  return [401,403,429,500,502,503,504].includes(code)||/RESOURCE_EXHAUSTED|QUOTA|RATE_LIMIT|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAVAILABLE/i.test(msg);
+  return [401,403,404,408,429,500,502,503,504].includes(code)||/RESOURCE_EXHAUSTED|QUOTA|RATE_LIMIT|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAVAILABLE|TIMEOUT|TIMED OUT|ABORTED/i.test(msg)||['AbortError','TimeoutError'].includes(String(error?.name));
 }
 // Same model, prompt, and config; only select the credential.
 async function generateFreeFirst(paid:GoogleGenAI, request:Parameters<GoogleGenAI['models']['generateContent']>[0]) {
   const key=process.env.GEMINI_FREE_KEY?.trim();
   if(key && key!==process.env.GEMINI_API_KEY?.trim()){
-    try {const result=await new GoogleGenAI({apiKey:key,httpOptions:{headers:{'User-Agent':'aistudio-build'}}}).models.generateContent(request);console.info('[DOWNNARA_GEMINI] free success');return result;}
+    try {console.info('[DOWNNARA_GEMINI] free attempt');const result=await new GoogleGenAI({apiKey:key,httpOptions:{headers:{'User-Agent':'aistudio-build'},timeout:25000,retryOptions:{attempts:1}}}).models.generateContent(request);console.info('[DOWNNARA_GEMINI] free success');return result;}
     catch(error){if(!shouldFallback(error))throw error;console.warn('[DOWNNARA_GEMINI] free unavailable; using existing paid key');}
   }
   const result=await paid.models.generateContent(request);console.info('[DOWNNARA_GEMINI] paid success');return result;
@@ -80,7 +80,9 @@ async function generateFreeFirst(paid:GoogleGenAI, request:Parameters<GoogleGenA
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const unxml=(s:string)=>s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>{const x=Number(n);return x<=0x10ffff?String.fromCodePoint(x):'';}).replace(/<[^>]*>/g,'').trim();
 const feeds:Record<string,string>={'쇼핑뉴스':'쇼핑 소비자 신제품','신제품':'가전 디지털 신제품 출시','특가':'쇼핑 할인 행사 특가'};
-const pathFor=(db:Firestore)=>collection(db,'sites','downnara-shop','blogs');
+const pathFor=(db:Firestore)=>collection(db,'publishedContents');
+const SHOP_NAMESPACE='downnara-shop';
+const shopDocId=(id:string)=>'dnshop-'+id;
 type Model=(m:string,c:any,config:any)=>Promise<any>;
 async function newsFromGoogle(kind:string):Promise<News[]>{
  const search=feeds[kind]||feeds['쇼핑뉴스'];
@@ -109,8 +111,8 @@ const rate=new Map<string,{time:number,count:number}>();
 function allowed(uid:string){const n=Date.now(),r=rate.get(uid);if(!r||n-r.time>60000){if(rate.size>5000)rate.clear();rate.set(uid,{time:n,count:1});return true;}if(r.count>=5)return false;r.count++;return true;}
 let cached:{at:number;data:any[];ok:boolean}|null=null;
 async function publicDocs(db:Firestore){
- if(cached&&Date.now()-cached.at<30000)return cached;
- try{const snapshot=await getDocs(query(pathFor(db),where('status','==','published')));return cached={at:Date.now(),data:snapshot.docs.map(d=>({id:d.id,...d.data()})),ok:true};}
+ if(cached&&Date.now()-cached.at<4000)return cached;
+ try{const snapshot=await getDocs(query(pathFor(db),where('status','==','published'),where('visibility','==','public')));return cached={at:Date.now(),data:snapshot.docs.filter(d=>d.id.startsWith('dnshop-')&&d.data().shopNamespace===SHOP_NAMESPACE).map(d=>({id:d.id.slice(7),...d.data()})),ok:true};}
  catch{return {at:Date.now(),data:[],ok:false};}
 }
 async function allNews(db:Firestore){return (await publicDocs(db)).data.filter(safeNews).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')) as News[];}
@@ -120,7 +122,7 @@ async function publicCatalog(db:Firestore){
  const products=catalog.map(p=>{const d=map.get(p.id);if(!d)return p;const merged:Product={...p,details:typeof d.details==='string'?d.details.slice(0,20000):'',image:typeof d.image==='string'&&(/^https:\/\//.test(d.image)||/^\/api\/images\/[\w-]+\/public$/.test(d.image))?d.image:undefined,offers:Array.isArray(d.offers)?d.offers:[],history:Array.isArray(d.history)?d.history:[],updatedAt:typeof d.updatedAt==='string'?d.updatedAt:undefined};merged.offers=offers(merged);merged.history=offers({...merged,offers:merged.history});return merged;});
  return {count:products.length,products,storedCount:map.size,dataSource:records.ok?'firebase+catalog':'catalog',pricePolicy:'관리자가 확인한 시점의 판매처 가격이며 실시간 재고·가격은 판매처에서 확인하세요.'};
 }
-function safeNews(n:any){return n&&n.kind==='news'&&n.status==='published'&&typeof n.title==='string'&&typeof n.summary==='string'&&/^https:\/\/news\.google\.com\//.test(n.url);}
+function safeNews(n:any){return n&&n.kind==='news'&&n.shopNamespace===SHOP_NAMESPACE&&n.status==='published'&&n.visibility==='public'&&typeof n.title==='string'&&typeof n.summary==='string'&&/^https:\/\/news\.google\.com\//.test(n.url);}
 function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
  app.get('/shop-preview',(req,res)=>{
@@ -173,7 +175,7 @@ function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFi
   const p=req.path.startsWith('/product/')?(await publicCatalog(db)).products.find(p=>p.id===req.params.id):undefined;
   if(req.path.startsWith('/product/')&&!p){render(res,'상품을 찾을 수 없습니다 | DOWNNARA SHOP','존재하지 않는 상품',SHOP_URL+req.path,menu+'<h1>상품을 찾을 수 없습니다</h1>',org,true,404);return;}
   if(req.path.startsWith('/shopping-news/')){
-   try{const snap=await getDoc(doc(pathFor(db),req.params.id));const n=snap.data();if(n&&safeNews(n)){render(res,n.title+' | DOWNNARA SHOP',n.summary,SHOP_URL+req.path,menu+'<main><h1>'+esc(n.title)+'</h1><p>'+esc(n.summary)+'</p><p>'+esc(n.body)+'</p><a href="'+esc(n.url)+'">원문 확인</a></main>',{'@context':'https://schema.org','@type':'NewsArticle',headline:n.title,description:n.summary,datePublished:n.createdAt,mainEntityOfPage:SHOP_URL+req.path,publisher:{'@type':'Organization',name:'DOWNNARA SHOP'},citation:n.url});return;}}catch{}
+   try{const snap=await getDoc(doc(pathFor(db),shopDocId(req.params.id)));const n=snap.data();if(n&&safeNews(n)){render(res,n.title+' | DOWNNARA SHOP',n.summary,SHOP_URL+req.path,menu+'<main><h1>'+esc(n.title)+'</h1><p>'+esc(n.summary)+'</p><p>'+esc(n.body)+'</p><a href="'+esc(n.url)+'">원문 확인</a></main>',{'@context':'https://schema.org','@type':'NewsArticle',headline:n.title,description:n.summary,datePublished:n.createdAt,mainEntityOfPage:SHOP_URL+req.path,publisher:{'@type':'Organization',name:'DOWNNARA SHOP'},citation:n.url});return;}}catch{}
    render(res,'뉴스를 찾을 수 없습니다 | DOWNNARA SHOP','뉴스를 찾을 수 없습니다',SHOP_URL+req.path,menu+'<h1>뉴스를 찾을 수 없습니다</h1>',org,true,404);return;
   }
   if(p){render(res,p.brand+' '+p.title+' 가격 비교 | DOWNNARA SHOP',p.type+' 구매 전 확인할 사항과 판매처 검색',SHOP_URL+req.path,menu+'<main><h1>'+esc(p.brand+' '+p.title)+'</h1><p>'+(offers(p).length?'확인 가격 '+won(offers(p)[0].price):'판매가 및 재고 확인 필요')+'</p><p>'+esc(p.details||'')+'</p><ul>'+offers(p).map(o=>'<li>'+esc(o.seller)+' '+won(o.price)+' · 확인 '+esc(o.checkedAt)+' <a href="'+esc(o.url)+'">판매처</a></li>').join('')+'</ul><a href="'+esc(lookup(p))+'">판매처 검색</a></main>',{'@context':'https://schema.org','@type':'Product',name:p.brand+' '+p.title,brand:{'@type':'Brand',name:p.brand},category:p.type,url:SHOP_URL+req.path,...(offers(p).length?{offers:offers(p).map(o=>({'@type':'Offer',priceCurrency:'KRW',price:o.price,url:o.url,seller:{'@type':'Organization',name:o.seller}}))}:{})});return;}
