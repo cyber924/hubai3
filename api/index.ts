@@ -1,8 +1,9 @@
-import { generateFreeFirst } from '../src/shop/gemini';
-import { registerShop } from '../src/shop/server';
 
 
 import express from 'express';
+import type { Express, Request } from 'express';
+import type { Firestore } from 'firebase/firestore';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
@@ -24,6 +25,163 @@ function hasReadableArticleBody(article: any): boolean {
   );
 }
 
+
+// Bundle the shop runtime in the Vercel entry point (Node ESM, no extensionless imports).
+const {registerShop,generateFreeFirst}=(()=>{
+const categories = ['디지털','생활가전','주방','생활','뷰티','아웃도어'] as const;
+type Category = typeof categories[number];
+type Offer = {seller:string; price:number; url:string; checkedAt:string};
+type Product = {id:string; category:Category; title:string; brand:string; type:string; tags:string[]; image?:string; offers?:Offer[]; history?:Offer[]; details?:string; updatedAt?:string};
+const SHOP_URL = 'https://downnara.shop';
+const CHIEF_URL = 'https://milochief.vercel.app/';
+const models:Record<Category,string[]> = {
+'디지털':[
+'Apple|MacBook Air 13|노트북','Apple|MacBook Pro 14|노트북','Apple|iPad Air|태블릿','Apple|iPad mini|태블릿','Apple|AirPods Pro|이어폰','Apple|Apple Watch SE|스마트워치','삼성전자|Galaxy Book4 Pro|노트북','삼성전자|Galaxy Tab S10+|태블릿','삼성전자|Galaxy Buds3 Pro|이어폰','삼성전자|Galaxy Watch7|스마트워치','LG전자|LG gram 16|노트북','Sony|WH-1000XM5|헤드폰','Sony|WF-1000XM5|이어폰','Logitech|MX Master 3S|마우스','Logitech|MX Keys S|키보드','Logitech|C920 HD Pro|웹캠','Anker|Soundcore Motion+|스피커','JBL|Flip 6|스피커','SanDisk|Extreme Portable SSD|외장 SSD','Samsung|T7 Shield|외장 SSD'],
+'생활가전':[
+'삼성전자|BESPOKE 제트|무선 청소기','LG전자|코드제로 A9|무선 청소기','Dyson|V12 Detect Slim|무선 청소기','Dyson|V15 Detect|무선 청소기','Roborock|S8 MaxV Ultra|로봇청소기','Roborock|Q Revo|로봇청소기','iRobot|Roomba Combo j9+|로봇청소기','샤오미|Smart Air Purifier 4|공기청정기','LG전자|퓨리케어 360°|공기청정기','삼성전자|비스포크 큐브 Air|공기청정기','LG전자|휘센 오브제컬렉션 제습기|제습기','위닉스|뽀송 제습기|제습기','Dyson|Supersonic|헤어드라이어','Philips|Series 5000|전기면도기','Braun|Series 9 Pro|전기면도기','Oral-B|iO Series 6|전동칫솔','Philips|Sonicare ProtectiveClean 4300|전동칫솔','LG전자|트롬 워시타워|세탁건조기','삼성전자|BESPOKE 그랑데 AI|세탁기','발뮤다|The GreenFan|선풍기'],
+'주방':[
+'쿠쿠|트윈프레셔|전기밥솥','쿠첸|브레인 밥솥|전기밥솥','Nespresso|Essenza Mini|커피머신','Nespresso|Vertuo Pop|커피머신','DeLonghi|Dedica EC685|커피머신','DeLonghi|Magnifica S|커피머신','Philips|Airfryer XXL|에어프라이어','Tefal|Easy Fry & Grill|에어프라이어','발뮤다|The Toaster|토스터','발뮤다|The Pot|전기주전자','KitchenAid|Artisan Stand Mixer|반죽기','Vitamix|Explorian E310|블렌더','Ninja|Foodi Power Nutri|블렌더','Zwilling|Enfinigy 전기주전자|전기주전자','Le Creuset|Signature Round Dutch Oven|냄비','Staub|Round Cocotte|냄비','Tefal|Ingenio|프라이팬','OXO|Good Grips Salad Spinner|샐러드 스피너','Hario|V60 Dripper|커피 드리퍼','LocknLock|비스프리 모듈러|밀폐용기'],
+'생활':[
+'Stanley|Quencher H2.0 FlowState|텀블러','Hydro Flask|Wide Mouth|보온병','Thermos|JNL|보온병','Klean Kanteen|TKWide|텀블러','MUJI|폴리프로필렌 파일박스|수납','IKEA|KALLAX|수납 선반','IKEA|SKUBB|수납함','IKEA|RÅSKOG|카트','IKEA|BEKVÄM|스텝 스툴','3M|Scotch-Brite 스펀지 수세미|청소','Vileda|Turbo Spin Mop|밀대','P&G|Swiffer Sweeper|청소 도구','Joseph Joseph|Nest Lock|밀폐용기','Brabantia|Bo Touch Bin|휴지통','Yamazaki|Tower 자석 수납 랙|수납','Umbra|Trigg 벽걸이 수납|수납','Kärcher|WV 2|유리창 청소기','Leifheit|Clean Twist|밀대','IKEA|HEMNES|서랍장','IKEA|NORDLI|서랍장'],
+'뷰티':[
+'La Roche-Posay|Cicaplast Baume B5+|보습','CeraVe|Moisturizing Cream|보습','The Ordinary|Niacinamide 10% + Zinc 1%|세럼','COSRX|Advanced Snail 96 Mucin Power Essence|에센스','Beauty of Joseon|Relief Sun|선케어','Round Lab|1025 독도 토너|토너','Torriden|Dive-In Serum|세럼','Laneige|Lip Sleeping Mask|립케어','Innisfree|Green Tea Seed Hyaluronic Serum|세럼','닥터자르트|Ceramidin Skin Barrier Moisturizing Cream|보습'],
+'아웃도어':[
+'Helinox|Chair One|캠핑 의자','Helinox|Table One|캠핑 테이블','Snow Peak|Amenity Dome M|텐트','Snow Peak|Takibi Fire & Grill|화로','Coleman|Tough Wide Dome|텐트','Coleman|Quad Multi Panel Lantern|랜턴','Naturehike|Cloud Up 2|텐트','Black Diamond|Spot 400|헤드램프','Osprey|Talon 22|배낭','Deuter|Futura 27|배낭']
+};
+const catalog:Product[]=categories.flatMap(category=>models[category].map((s,i)=>{
+const [brand,title,type]=s.split('|');return {id: 'dn-'+(categories.indexOf(category)+1)+'-'+String(i+1).padStart(2,'0'),category,title,brand,type,tags:[category,type,brand]};}));
+function parseOffer(o:any):Offer|null {if(!o||typeof o.seller!=='string'||!o.seller.trim()||!Number.isFinite(o.price)||o.price<=0||!/^https:\/\//i.test(o.url)||!Number.isFinite(Date.parse(o.checkedAt)))return null;return {seller:o.seller.slice(0,80),price:o.price,url:o.url,checkedAt:o.checkedAt};}
+function offers(p:Product){return (p.offers||[]).map(parseOffer).filter((x):x is Offer=>!!x).sort((a,b)=>a.price-b.price);}
+function price(p:Product){return offers(p)[0]?.price??null;}
+function lookup(p:Product){return 'https://search.shopping.naver.com/search/all?query='+encodeURIComponent(p.brand+' '+p.title);}
+const won=(n:number)=>n.toLocaleString('ko-KR')+'원';
+function searchProducts(q:string, items:Product[]=catalog){const terms=q.toLowerCase().trim().split(/\s+/).filter(Boolean);return items.filter(p=>terms.every(t=>[p.title,p.brand,p.category,p.type,...p.tags].join(' ').toLowerCase().includes(t)));}
+type News={id:string; title:string; summary:string; body?:string; source:string; url:string; sourceDate:string; createdAt?:string; tags:string[]; image?:string; published?:boolean};
+function dayKey(now=new Date()){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);}
+function eligibleHour(now=new Date()){return Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',hourCycle:'h23'}).format(now))>=8;}
+const adminEmails=['cyber924@naver.com','sbpark0613@gmail.com'];
+
+function shouldFallback(error:any) {
+  const code=Number(error?.status??error?.code??error?.error?.code);
+  const msg=String(error?.message||'');
+  return [401,403,429,500,502,503,504].includes(code)||/RESOURCE_EXHAUSTED|QUOTA|RATE_LIMIT|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAVAILABLE/i.test(msg);
+}
+// Same model, prompt, and config; only select the credential.
+async function generateFreeFirst(paid:GoogleGenAI, request:Parameters<GoogleGenAI['models']['generateContent']>[0]) {
+  const key=process.env.GEMINI_FREE_KEY?.trim();
+  if(key && key!==process.env.GEMINI_API_KEY?.trim()){
+    try {const result=await new GoogleGenAI({apiKey:key,httpOptions:{headers:{'User-Agent':'aistudio-build'}}}).models.generateContent(request);console.info('[DOWNNARA_GEMINI] free success');return result;}
+    catch(error){if(!shouldFallback(error))throw error;console.warn('[DOWNNARA_GEMINI] free unavailable; using existing paid key');}
+  }
+  const result=await paid.models.generateContent(request);console.info('[DOWNNARA_GEMINI] paid success');return result;
+}
+
+
+const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const unxml=(s:string)=>s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>{const x=Number(n);return x<=0x10ffff?String.fromCodePoint(x):'';}).replace(/<[^>]*>/g,'').trim();
+const feeds:Record<string,string>={'쇼핑뉴스':'쇼핑 소비자 신제품','신제품':'가전 디지털 신제품 출시','특가':'쇼핑 할인 행사 특가'};
+const pathFor=(db:Firestore)=>collection(db,'sites','downnara-shop','blogs');
+type Model=(m:string,c:any,config:any)=>Promise<any>;
+async function newsFromGoogle(kind:string):Promise<News[]>{
+ const search=feeds[kind]||feeds['쇼핑뉴스'];
+ const u='https://news.google.com/rss/search?q='+encodeURIComponent(search+' when:7d')+'&hl=ko&gl=KR&ceid=KR:ko';
+ const r=await fetch(u,{signal:AbortSignal.timeout(10000),headers:{'User-Agent':'DOWNNARA-SHOP/1.0'}});
+ if(!r.ok)throw new Error('Google News RSS '+r.status);
+ const xml=await r.text();
+ return Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0,12).map(m=>{
+ const get=(tag:string)=>unxml(m[1].match(new RegExp('<'+tag+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+tag+'>'))?.[1]||'');
+ const title=get('title'),url=get('link'),source=get('source'),date=get('pubDate');
+ return {id:'dnnews-'+createHash('sha256').update(url||title).digest('hex').slice(0,24),title,summary:'',source,url,sourceDate:Number.isFinite(Date.parse(date))?new Date(date).toISOString():'',tags:[kind],published:false};
+ }).filter(n=>n.title&&n.source&&/^https:\/\/news\.google\.com\//.test(n.url)&&n.sourceDate);
+}
+async function verified(req:Request,config:any,admin=false){
+ const idToken=req.headers.authorization?.replace(/^Bearer /i,'');
+ if(!idToken||idToken.length>5000)return null;
+ try{
+ const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key='+encodeURIComponent(config.apiKey),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({idToken}),signal:AbortSignal.timeout(8000)});
+ if(!response.ok)return null;
+ const user=(await response.json()).users?.[0];
+ if(!user?.localId||user.disabled||!user.email|| (admin&&!adminEmails.includes(user.email)))return null;
+ return user;
+ }catch{return null;}
+}
+const rate=new Map<string,{time:number,count:number}>();
+function allowed(uid:string){const n=Date.now(),r=rate.get(uid);if(!r||n-r.time>60000){if(rate.size>5000)rate.clear();rate.set(uid,{time:n,count:1});return true;}if(r.count>=5)return false;r.count++;return true;}
+let cached:{at:number;data:any[];ok:boolean}|null=null;
+async function publicDocs(db:Firestore){
+ if(cached&&Date.now()-cached.at<30000)return cached;
+ try{const snapshot=await getDocs(query(pathFor(db),where('status','==','published')));return cached={at:Date.now(),data:snapshot.docs.map(d=>({id:d.id,...d.data()})),ok:true};}
+ catch{return {at:Date.now(),data:[],ok:false};}
+}
+async function allNews(db:Firestore){return (await publicDocs(db)).data.filter(safeNews).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')) as News[];}
+async function publicCatalog(db:Firestore){
+ const records=await publicDocs(db);
+ const map=new Map(records.data.filter(d=>d.kind==='product').map(d=>[d.id,d]));
+ const products=catalog.map(p=>{const d=map.get(p.id);if(!d)return p;const merged:Product={...p,details:typeof d.details==='string'?d.details.slice(0,20000):'',image:typeof d.image==='string'&&(/^https:\/\//.test(d.image)||/^\/api\/images\/[\w-]+\/public$/.test(d.image))?d.image:undefined,offers:Array.isArray(d.offers)?d.offers:[],history:Array.isArray(d.history)?d.history:[],updatedAt:typeof d.updatedAt==='string'?d.updatedAt:undefined};merged.offers=offers(merged);merged.history=offers({...merged,offers:merged.history});return merged;});
+ return {count:products.length,products,storedCount:map.size,dataSource:records.ok?'firebase+catalog':'catalog',pricePolicy:'관리자가 확인한 시점의 판매처 가격이며 실시간 재고·가격은 판매처에서 확인하세요.'};
+}
+function safeNews(n:any){return n&&n.kind==='news'&&n.status==='published'&&typeof n.title==='string'&&typeof n.summary==='string'&&/^https:\/\/news\.google\.com\//.test(n.url);}
+function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
+ app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
+ app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-visit'}));
+ app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
+ app.get('/api/downshop/news',async(_req,res)=>res.json({items:await allNews(db)}));
+ app.post('/api/downshop/ask',async(req,res)=>{
+  const u=await verified(req,config);if(!u)return res.status(401).json({error:'기존 계정으로 로그인해 주세요.'});
+  if(!allowed(u.localId))return res.status(429).json({error:'잠시 후 다시 요청해 주세요.'});
+  const question=String(req.body?.question||'').trim().slice(0,1600);
+  const selected=catalog.filter(x=>Array.isArray(req.body?.ids)&&req.body.ids.slice(0,5).includes(x.id));
+  if(!question)return res.status(400).json({error:'질문을 입력하세요.'});
+  try{
+   const r=await generate('gemini-3.8-flash',question+'\n\n참고 상품(모델 후보, 실시간 가격·재고 미확인): '+JSON.stringify(selected),{systemInstruction:'사용자의 질문을 자유롭게 추론하고 한국어로 답하세요. 확정되지 않은 가격, 사양, 리뷰, 재고는 추측하여 사실로 표시하지 마세요. 사실 확인이 필요한 부분과 구매 판단 기준을 명확히 구분하세요.'});
+   res.json({answer:r.text||'응답이 없습니다.'});
+  }catch{res.status(502).json({error:'AI 호출 실패. 잠시 후 다시 시도해 주세요.'});}
+ });
+ app.post('/api/downshop/generate-news',async(req,res)=>{
+  const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 계정으로 로그인해 주세요.'});
+  if(!allowed(u.localId))return res.status(429).json({error:'잠시 후 다시 요청해 주세요.'});
+  try{
+   const pool=await newsFromGoogle(String(req.body?.kind||'쇼핑뉴스'));
+   const existing=Array.isArray(req.body?.exclude)?req.body.exclude.slice(0,500):[];
+   const n=pool.find(x=>x.id===req.body?.id&&!existing.includes(x.id))||pool.find(x=>!existing.includes(x.id));
+   if(!n)return res.status(409).json({error:'새로운 기사 후보가 없습니다.'});
+   const r=await generate('gemini-3.8-flash','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
+   const data=JSON.parse(r.text||'{}');
+   if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
+   res.json({item:{...n,title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true}});
+  }catch{res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
+ });
+ function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
+  if(!fs.existsSync(indexFile))return false;
+  let t=fs.readFileSync(indexFile,'utf8').replace(/<title>[^<]*<\/title>/gi,'').replace(/<meta\s+(?:name="(?:description|robots|twitter:[^"]+)"|property="og:[^"]+")[^>]*>/gi,'').replace(/<link\s+rel="canonical"[^>]*>/gi,'');
+  const assetsDir=path.join(path.dirname(indexFile),'assets');const heroFile=fs.existsSync(assetsDir)?fs.readdirSync(assetsDir).find(n=>n.startsWith('product_minimal_leather_1790918654979-')):null;
+  const ogImage=heroFile?'<meta property="og:image" content="'+SHOP_URL+'/assets/'+esc(heroFile)+'">':'';
+  const meta=ogImage+'<title>'+esc(title)+'</title><meta name="description" content="'+esc(desc)+'"><link rel="canonical" href="'+esc(url)+'"><meta property="og:type" content="website"><meta property="og:title" content="'+esc(title)+'"><meta property="og:description" content="'+esc(desc)+'"><meta property="og:url" content="'+esc(url)+'">'+(noindex?'<meta name="robots" content="noindex, follow">':'')+'<script type="application/ld+json">'+JSON.stringify(schema).replace(/</g,'\\u003c')+'</script>';
+  t=t.replace('<head>','<head>'+meta).replace('<div id="root"></div>','<div id="root">'+body+'</div>');
+  res.status(status).type('html').send(t);return true;
+ }
+ const org={'@context':'https://schema.org','@type':'WebSite',name:'DOWNNARA SHOP',url:SHOP_URL};
+ const menu='<nav><a href="/">홈</a> · <a href="/shop">다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/chief">마일로 치프</a></nav>';
+ app.get(['/','/shop','/product/:id','/shopping-news','/shopping-news/:id','/compare','/saved','/chief','/shop-admin'],async(req,res,next)=>{
+  if(!fs.existsSync(indexFile))return next();
+  const p=req.path.startsWith('/product/')?(await publicCatalog(db)).products.find(p=>p.id===req.params.id):undefined;
+  if(req.path.startsWith('/product/')&&!p){render(res,'상품을 찾을 수 없습니다 | DOWNNARA SHOP','존재하지 않는 상품',SHOP_URL+req.path,menu+'<h1>상품을 찾을 수 없습니다</h1>',org,true,404);return;}
+  if(req.path.startsWith('/shopping-news/')){
+   try{const snap=await getDoc(doc(pathFor(db),req.params.id));const n=snap.data();if(n&&safeNews(n)){render(res,n.title+' | DOWNNARA SHOP',n.summary,SHOP_URL+req.path,menu+'<main><h1>'+esc(n.title)+'</h1><p>'+esc(n.summary)+'</p><p>'+esc(n.body)+'</p><a href="'+esc(n.url)+'">원문 확인</a></main>',{'@context':'https://schema.org','@type':'NewsArticle',headline:n.title,description:n.summary,datePublished:n.createdAt,mainEntityOfPage:SHOP_URL+req.path,publisher:{'@type':'Organization',name:'DOWNNARA SHOP'},citation:n.url});return;}}catch{}
+   render(res,'뉴스를 찾을 수 없습니다 | DOWNNARA SHOP','뉴스를 찾을 수 없습니다',SHOP_URL+req.path,menu+'<h1>뉴스를 찾을 수 없습니다</h1>',org,true,404);return;
+  }
+  if(p){render(res,p.brand+' '+p.title+' 가격 비교 | DOWNNARA SHOP',p.type+' 구매 전 확인할 사항과 판매처 검색',SHOP_URL+req.path,menu+'<main><h1>'+esc(p.brand+' '+p.title)+'</h1><p>'+(offers(p).length?'확인 가격 '+won(offers(p)[0].price):'판매가 및 재고 확인 필요')+'</p><p>'+esc(p.details||'')+'</p><ul>'+offers(p).map(o=>'<li>'+esc(o.seller)+' '+won(o.price)+' · 확인 '+esc(o.checkedAt)+' <a href="'+esc(o.url)+'">판매처</a></li>').join('')+'</ul><a href="'+esc(lookup(p))+'">판매처 검색</a></main>',{'@context':'https://schema.org','@type':'Product',name:p.brand+' '+p.title,brand:{'@type':'Brand',name:p.brand},category:p.type,url:SHOP_URL+req.path,...(offers(p).length?{offers:offers(p).map(o=>({'@type':'Offer',priceCurrency:'KRW',price:o.price,url:o.url,seller:{'@type':'Organization',name:o.seller}}))}:{})});return;}
+  if(req.path==='/shopping-news'){const ns=await allNews(db);render(res,'최신 쇼핑뉴스 | DOWNNARA SHOP','신제품 및 소비자 뉴스 브리핑',SHOP_URL+req.path,menu+'<h1>최신 쇼핑뉴스</h1>'+ns.map(n=>'<article><a href="/shopping-news/'+esc(n.id)+'">'+esc(n.title)+'</a><p>'+esc(n.summary)+'</p></article>').join(''),org);return;}
+  const privatePage=['/chief','/saved','/compare','/shop-admin'].includes(req.path);
+  render(res,(req.path==='/shop'?'독립 다운샵 상품 비교':'DOWNNARA SHOP – 쇼핑과 구매의 기준'),'디지털·가전·주방·생활·뷰티·아웃도어 100개 상품 카탈로그와 쇼핑뉴스',SHOP_URL+(req.path==='/'?'':req.path),menu+'<main><h1>나에게 맞는 쇼핑의 기준</h1><p>6개 카테고리 · 100개 상품 모델 카탈로그</p><ul>'+catalog.map(p=>'<li><a href="/product/'+p.id+'">'+esc(p.brand+' '+p.title)+'</a></li>').join('')+'</ul></main>',org,privatePage);
+ });
+ // Keep legacy sitemap and robots on the original host; custom domain uses dedicated sitemap.
+ app.get('/robots.txt',(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /shop-admin\nDisallow: /api/\nSitemap: '+SHOP_URL+'/sitemap.xml\n');});
+ app.get('/sitemap.xml',async(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();const ns=await allNews(db);const urls=['/','/shop','/shopping-news',...catalog.map(p=>'/product/'+p.id),...ns.map(n=>'/shopping-news/'+n.id)];res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.map(p=>'<url><loc>'+esc(SHOP_URL+p)+'</loc></url>').join('')+'</urlset>');});
+}
+
+return {registerShop,generateFreeFirst};
+})();
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
