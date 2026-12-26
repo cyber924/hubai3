@@ -1,3 +1,5 @@
+import { generateFreeFirst } from '../src/shop/gemini';
+import { registerShop } from '../src/shop/server';
 
 
 import express from 'express';
@@ -46,6 +48,8 @@ const ai = new GoogleGenAI({
 // Use the same Firebase project and database as the browser for site content.
 const firebaseApp = initializeApp(firebaseConfig, 'serverApp');
 const serverDb = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)' ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId) : getFirestore(firebaseApp);
+
+registerShop(app, serverDb, firebaseConfig, callModelWithFallback, path.resolve(__dirname, '../dist/index.html'));
 
 // Same public Firestore REST transport as HubStudio4. No SDK credentials for public images.
 const hubProject = process.env.FIREBASE_PROJECT_ID || 'studio-9240700230-1dd9a';
@@ -390,7 +394,7 @@ async function callModelWithFallback(preferredModel: string, contents: any, conf
   
   try {
     console.log(`[Gemini SDK] Attempting generation with model: ${targetModel}`);
-    const response = await ai.models.generateContent({
+    const response = await generateFreeFirst(ai, {
       model: targetModel,
       contents,
       config
@@ -399,7 +403,7 @@ async function callModelWithFallback(preferredModel: string, contents: any, conf
   } catch (err: any) {
     console.warn(`[Gemini SDK] Failed with model ${targetModel} due to: ${err.message}. Retrying with gemini-3.8-flash.`);
     if (targetModel !== 'gemini-3.8-flash') {
-      const fallbackResponse = await ai.models.generateContent({
+      const fallbackResponse = await generateFreeFirst(ai, {
         model: 'gemini-3.8-flash',
         contents,
         config
@@ -1090,4 +1094,5 @@ function startServer() {
 startServer();
 
 export default app;
+
 
