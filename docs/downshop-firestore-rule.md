@@ -1,23 +1,7 @@
 # 생활다운샵 Firestore additive permissions
 
-The shared Firebase project's existing live rules must **not** be replaced with this repository's older rules file. The following block was added to the live shared rules under `/databases/{database}/documents`, using its existing `signedIn`, `ownsExisting` and `ownsIncoming` helper functions. Existing collections and credentials were not changed.
+The shared Firebase project's existing deployed rules must not be replaced by this repository's older rules. A dedicated `/downshopContent/{docId}` collection and `/downshopPreferences/{uid}` were added without changing the existing rules. The new administrator helper checks the immutable Firebase UID of the verified existing `cyber924@naver.com` account, not a new account or a general signed-in user. Create and update require the record's owner UID, namespace `downnara-shop`, status `published`, visibility `public`, and valid product or news identifiers; delete checks the same ownership and record constraints. Public reads are limited to public published records. Individual preferences are only accessible to the matching signed-in UID.
 
-```text
-match /downshopContent/{docId} {
-  function shopAdmin() { return signedIn() && request.auth.token.email == 'cyber924@naver.com'; }
-  function validShop(d) {
-    return docId == 'dnshop-' + d.id && d.shopNamespace == 'downnara-shop' &&
-      d.status == 'published' && d.visibility == 'public' &&
-      ((d.kind == 'product' && docId.matches('^dnshop-dn-[1-6]-[0-9]{2}$')) ||
-       (d.kind == 'news' && docId.matches('^dnshop-dnnews-[a-f0-9]{24}$')));
-  }
-  allow read: if resource.data.status == 'published' && resource.data.visibility == 'public';
-  allow create: if shopAdmin() && ownsIncoming() && validShop(request.resource.data);
-  allow update: if shopAdmin() && ownsExisting() && ownsIncoming() && validShop(resource.data) && validShop(request.resource.data) && request.resource.data.kind == resource.data.kind;
-  allow delete: if shopAdmin() && ownsExisting() && validShop(resource.data);
-}
-match /downshopPreferences/{uid} {
-  allow get, create, update, delete: if signedIn() && request.auth.uid == uid;
-  allow list: if false;
-}
-```
+Live Firebase Console rules are authoritative. Do not deploy an old copy of the shared rule file. The administrator's verified Firebase UID is available in the Authentication user list. For editing operations use the existing Firebase account, never elevated service-account permissions or public writes.
+
+On 2026-12-26, three RSS-based briefings were published directly through the existing authorized Firebase Console and their public pages checked. The application client write path returned permission-denied even after the new rules passed the simulator. The app's REST write path uses the same existing signed-in user's token and falls back to the client SDK; if both fail, it reports an error and stops instead of bypassing security rules.
