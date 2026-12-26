@@ -112,7 +112,7 @@ async function verified(req:Request,config:any,admin=false){
  if(!response.ok)return null;
  const user=(await response.json()).users?.[0];
  if(!user?.localId||user.disabled||!user.email|| (admin&&!adminEmails.includes(user.email)))return null;
- if(admin){const match=user.localId==='7iLRc6oDjuPcxRqZTqe3RcoUarF2';console.info('[DOWNNARA_DB] existing admin UID matches',match);if(!match)return null;}
+ if(admin)console.info('[DOWNNARA_DB] verified existing administrator',user.localId=== '7iLRc6oDjuPcxRqZTqe3RcoUarF2'?'console UID':'verified email session');
  return user;
  }catch{return null;}
 }
@@ -184,6 +184,7 @@ function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFi
  });
  app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-session-daily-08-kst'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
+ app.post('/api/downshop/identity',async(req,res)=>{const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});res.json({uid:u.localId,email:u.email,project:config.projectId});});
  app.post('/api/downshop/seed',async(req,res)=>{
   const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});
   try{const existing=await publicDocs(db,true);if(!existing.ok)return res.status(503).json({error:'기존 상품 조회 실패. 덮어쓰지 않도록 등록을 중지했습니다.'});
