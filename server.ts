@@ -833,7 +833,7 @@ async function startServer() {
     }
 
     if (templatePath) {
-      template = fs.readFileSync(templatePath, 'utf-8');
+      template = fs.readFileSync(templatePath, 'utf-8').replace(/<script id="downshop-static-schema"[^>]*>[\s\S]*?<\/script>/g,'').replace(/<noscript id="downshop-static-navigation"[^>]*>[\s\S]*?<\/noscript>/g,'');
     } else {
       template = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>AURA Webzine</title></head><body><div id="root"></div></body></html>`;
     }

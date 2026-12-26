@@ -123,6 +123,12 @@ async function publicCatalog(db:Firestore){
 function safeNews(n:any){return n&&n.kind==='news'&&n.status==='published'&&typeof n.title==='string'&&typeof n.summary==='string'&&/^https:\/\/news\.google\.com\//.test(n.url);}
 function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
+ app.get('/shop-preview',(req,res)=>{
+  const selected=String(req.query.view||'home');
+  const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news'};
+  const url=views[selected]||'/';
+  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
+ });
  app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-visit'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
  app.get('/api/downshop/news',async(_req,res)=>res.json({items:await allNews(db)}));
@@ -153,7 +159,7 @@ function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFi
  });
  function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
   if(!fs.existsSync(indexFile))return false;
-  let t=fs.readFileSync(indexFile,'utf8').replace(/<title>[^<]*<\/title>/gi,'').replace(/<meta\s+(?:name="(?:description|robots|twitter:[^"]+)"|property="og:[^"]+")[^>]*>/gi,'').replace(/<link\s+rel="canonical"[^>]*>/gi,'');
+  let t=fs.readFileSync(indexFile,'utf8').replace(/<script id="downshop-static-schema"[^>]*>[\s\S]*?<\/script>/g,'').replace(/<noscript id="downshop-static-navigation"[^>]*>[\s\S]*?<\/noscript>/g,'').replace(/<title>[^<]*<\/title>/gi,'').replace(/<meta\s+(?:name="(?:description|robots|twitter:[^"]+)"|property="og:[^"]+")[^>]*>/gi,'').replace(/<link\s+rel="canonical"[^>]*>/gi,'');
   const assetsDir=path.join(path.dirname(indexFile),'assets');const heroFile=fs.existsSync(assetsDir)?fs.readdirSync(assetsDir).find(n=>n.startsWith('product_minimal_leather_1790918654979-')):null;
   const ogImage=heroFile?'<meta property="og:image" content="'+SHOP_URL+'/assets/'+esc(heroFile)+'">':'';
   const meta=ogImage+'<title>'+esc(title)+'</title><meta name="description" content="'+esc(desc)+'"><link rel="canonical" href="'+esc(url)+'"><meta property="og:type" content="website"><meta property="og:title" content="'+esc(title)+'"><meta property="og:description" content="'+esc(desc)+'"><meta property="og:url" content="'+esc(url)+'">'+(noindex?'<meta name="robots" content="noindex, follow">':'')+'<script type="application/ld+json">'+JSON.stringify(schema).replace(/</g,'\\u003c')+'</script>';
@@ -988,7 +994,7 @@ function startServer() {
     }
 
     if (templatePath) {
-      template = fs.readFileSync(templatePath, 'utf-8');
+      template = fs.readFileSync(templatePath, 'utf-8').replace(/<script id="downshop-static-schema"[^>]*>[\s\S]*?<\/script>/g,'').replace(/<noscript id="downshop-static-navigation"[^>]*>[\s\S]*?<\/noscript>/g,'');
     } else {
       template = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8" /><title>AURA Webzine</title></head><body><div id="root"></div></body></html>`;
     }
