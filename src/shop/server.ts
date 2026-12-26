@@ -96,7 +96,7 @@ async function generateBrief(n:News,generate:Model){
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
 export function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
- app.get(['/studio','/history','/gallery','/dashboard'],(req,res)=>{const tabs:Record<string,string>={'/studio':'news','/history':'news','/gallery':'gallery','/dashboard':'overview'};res.set('X-Robots-Tag','noindex, follow').redirect(302,'/shop-admin?tab='+tabs[req.path]);});
+ app.get(['/history','/gallery','/dashboard'],(req,res)=>{const tabs:Record<string,string>={'/history':'news','/gallery':'gallery','/dashboard':'overview'};res.set('X-Robots-Tag','noindex, follow').redirect(302,'/shop-admin?tab='+tabs[req.path]);});
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
  app.get('/shop-preview',(req,res)=>{
   const selected=String(req.query.view||'home');
