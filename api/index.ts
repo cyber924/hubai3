@@ -175,12 +175,13 @@ async function generateBrief(n:News,generate:Model){
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
 function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
+ app.get(['/history','/gallery','/dashboard'],(req,res)=>{const tabs:Record<string,string>={'/history':'news','/gallery':'gallery','/dashboard':'overview'};res.set('X-Robots-Tag','noindex, follow').redirect(302,'/shop-admin?tab='+tabs[req.path]);});
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
  app.get('/shop-preview',(req,res)=>{
   const selected=String(req.query.view||'home');
-  const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news'};
+  const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news',content:'/webzine'};
   const url=views[selected]||'/';
-  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
+  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-preview?view=content">콘텐츠</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
  });
  app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-session-daily-08-kst'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
@@ -261,7 +262,7 @@ function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFi
   res.status(status).type('html').send(t);return true;
  }
  const org={'@context':'https://schema.org','@type':'WebSite',name:'DOWNNARA SHOP',url:SHOP_URL};
- const menu='<nav><a href="/">홈</a> · <a href="/shop">생활다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/chief">마일로 치프</a></nav>';
+ const menu='<nav><a href="/">홈</a> · <a href="/shop">생활다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/webzine">콘텐츠</a> · <a href="/chief">마일로 치프</a></nav>';
  app.get(['/','/shop','/product/:id','/shopping-news','/shopping-news/:id','/compare','/saved','/chief','/shop-admin'],async(req,res,next)=>{
   if(!fs.existsSync(indexFile))return next();
   const p=req.path.startsWith('/product/')?(await publicCatalog(db)).products.find(p=>p.id===req.params.id):undefined;
@@ -277,7 +278,7 @@ function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFi
  });
  // Keep legacy sitemap and robots on the original host; custom domain uses dedicated sitemap.
  app.get('/robots.txt',(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /shop-admin\nDisallow: /api/\nSitemap: '+SHOP_URL+'/sitemap.xml\n');});
- app.get('/sitemap.xml',async(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();const ns=await allNews(db);const urls=['/','/shop','/shopping-news',...catalog.map(p=>'/product/'+p.id),...ns.map(n=>'/shopping-news/'+n.id)];res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.map(p=>'<url><loc>'+esc(SHOP_URL+p)+'</loc></url>').join('')+'</urlset>');});
+ app.get('/sitemap.xml',async(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();const ns=await allNews(db);let legacyPaths:string[]=[];try{const docs=await getDocs(query(collection(db,'publishedContents'),where('status','==','published'),where('visibility','==','public')));legacyPaths=docs.docs.filter(d=>{const a=d.data();return a.title&&hasReadableArticleBody(a)&&a.sections.some((x:any)=>x.imageId||x.imageUrl||x.image)&&!(new Date(a.updatedAt||a.createdAt||Date.now())>new Date());}).map(d=>'/blog/'+encodeURIComponent(d.id));}catch{res.status(503).type('text/plain').send('Sitemap temporarily unavailable');return;}const urls=['/','/shop','/shopping-news','/webzine',...catalog.map(p=>'/product/'+p.id),...ns.map(n=>'/shopping-news/'+n.id),...legacyPaths];res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.map(p=>'<url><loc>'+esc(SHOP_URL+p)+'</loc></url>').join('')+'</urlset>');});
 }
 
 return {registerShop,generateFreeFirst};
@@ -437,7 +438,7 @@ const SERVER_SEED_BLOGS: Record<string, any> = {
   }
 };
 
-const CANONICAL_BASE_URL = 'https://hubai3.vercel.app';
+const CANONICAL_BASE_URL = 'https://downnara.shop';
 
 async function getPublicPublishedArticles(): Promise<any[]> {
   try {
@@ -1097,6 +1098,10 @@ function startServer() {
   }
 
   // ────────────────────────────
+  const articleEsc = (value:unknown) => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+  const articleImage = (sec:any) => sec?.imageId?CANONICAL_BASE_URL+'/api/images/'+encodeURIComponent(sec.imageId)+'/public':typeof(sec?.imageUrl||sec?.image)==='string'&&/^https:\/\//i.test(sec.imageUrl||sec.image)?sec.imageUrl||sec.image:'';
+  const contentNav = '<nav style="display:flex;flex-wrap:wrap;gap:14px;padding:20px 5%;background:#fff;border-bottom:1px solid #dce4e3;font:600 14px sans-serif;color:#176b5b;"><a href="/" style="font-weight:900">다운나라샵</a><a href="/shop">생활다운샵</a><a href="/shopping-news">쇼핑뉴스</a><a href="/webzine">콘텐츠</a><a href="/compare">상품 비교</a><a href="/saved">관심 상품</a><a href="/chief">마일로 치프</a></nav>';
+  // ────────────────────────────
   // Dynamic / & /blog & /webzine Router (List View SSR)
   // ────────────────────────────
   const listRoutes = ['/', '/blog', '/webzine'];
@@ -1107,21 +1112,21 @@ function startServer() {
         return next();
       }
       try {
-        const canonicalUrl = `${CANONICAL_BASE_URL}${routePath === '/' ? '' : routePath}`;
+        const canonicalUrl = `${CANONICAL_BASE_URL}/webzine`;
 
         let articles: any[] = [];
         try {
           articles = await getPublicPublishedArticles();
         } catch (dbErr: any) {
           console.error(`[DATABASE ERROR] Failed to fetch articles for list on ${routePath}:`, dbErr);
-          res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | AURA Webzine</title></head><body><h1>서버 오류</h1><p>데이터베이스 연결 도중 장애가 발생했습니다. 잠시 후 다시 시도해 주세요.</p></body></html>`);
+          res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | 다운나라샵</title></head><body><h1>서버 오류</h1><p>데이터베이스 연결 도중 장애가 발생했습니다. 잠시 후 다시 시도해 주세요.</p></body></html>`);
           return;
         }
 
         let template = await loadIndexTemplate();
 
-        const titleText = "허브스튜디오 3 — 멀티 테넌트 비주얼 콘텐츠 워크숍";
-        const descText = "공통 이미지 허브의 자산을 사용해 제작하는 감각적인 기획, 블로그 생성, 검수 및 배포 통합 스튜디오";
+        const titleText = "다운나라샵 콘텐츠 | 쇼핑과 라이프스타일";
+        const descText = "쇼핑 정보부터 일상을 풍요롭게 만드는 라이프스타일 콘텐츠까지.";
 
         const seoMeta = `
           <title>${titleText}</title>
@@ -1134,23 +1139,23 @@ function startServer() {
         `;
 
         const articlesHtml = articles.map(art => {
-          const coverImageId = art.sections?.[0]?.imageId || "";
-          const coverUrl = coverImageId ? `${CANONICAL_BASE_URL}/api/images/${coverImageId}/public` : '';
+          const coverUrl = (art.sections||[]).map(articleImage).find(Boolean)||'';
           return `
             <article class="blog-card" style="margin-bottom: 2rem; border: 1px solid #e5e7eb; padding: 1rem; border-radius: 1rem; background: #fff;">
-              <img src="${coverUrl}" alt="${art.title}" style="width:100%; max-height:300px; object-fit: cover; border-radius: 0.5rem;" />
-              <h2 style="font-size: 1.25rem; font-weight: bold; margin-top: 1rem;">${art.title}</h2>
-              <p style="color: #4b5563; font-size: 0.875rem; margin-top: 0.5rem;">${art.summary}</p>
-              <a href="/blog/${art.id}" style="color: #10b981; font-weight: bold; text-decoration: none; margin-top: 1rem; display: inline-block;">Read Post →</a>
+              <img src="${articleEsc(coverUrl)}" alt="${articleEsc(art.title)}" style="width:100%; max-height:300px; object-fit: cover; border-radius: 0.5rem;" />
+              <h2 style="font-size: 1.25rem; font-weight: bold; margin-top: 1rem;">${articleEsc(art.title)}</h2>
+              <p style="color: #4b5563; font-size: 0.875rem; margin-top: 0.5rem;">${articleEsc(art.summary)}</p>
+              <a href="/blog/${encodeURIComponent(art.id)}" style="color: #10b981; font-weight: bold; text-decoration: none; margin-top: 1rem; display: inline-block;">콘텐츠 읽기 →</a>
             </article>
           `;
         }).join('\n');
 
         const listHtml = `
+          ${contentNav}
           <div class="max-w-6xl mx-auto py-12" style="padding: 2rem; font-family: sans-serif;">
             <header style="margin-bottom: 2rem;">
-              <h1 style="font-size: 2rem; font-weight: bold;">STUDIO 3 통합 에디토리얼 웹진</h1>
-              <p style="color: #6b7280; margin-top: 0.5rem;">제품 상세페이지, 라이프 블로그, 매거진 에세이를 아우르는 최고 감도의 기사들을 큐레이션합니다.</p>
+              <h1 style="font-size: 2rem; font-weight: bold;">다운나라샵 콘텐츠</h1>
+              <p style="color: #6b7280; margin-top: 0.5rem;">제품 리뷰, 라이프스타일, 패션·뷰티, 푸드, 여행, 매거진을 만나보세요.</p>
             </header>
             <hr style="border: 0; border-top: 1px solid #e5e7eb; margin-bottom: 2rem;" />
             <div class="blog-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2rem;">
@@ -1180,14 +1185,14 @@ function startServer() {
   app.get('/blog/:id', async (req, res, next) => {
     try {
       const postId = req.params.id;
-      const canonicalUrl = `${CANONICAL_BASE_URL}/blog/${postId}`;
+      const canonicalUrl = `${CANONICAL_BASE_URL}/blog/${encodeURIComponent(postId)}`;
 
       let articles: any[] = [];
       try {
         articles = await getPublicPublishedArticles();
       } catch (dbErr: any) {
         console.error(`[DATABASE ERROR] Failed to fetch articles for blog detail ${postId}:`, dbErr);
-        res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | AURA Webzine</title></head><body><h1>서버 오류</h1><p>데이터베이스 연결 도중 장애가 발생했습니다. 잠시 후 다시 시도해 주세요.</p></body></html>`);
+        res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | 다운나라샵</title></head><body><h1>서버 오류</h1><p>데이터베이스 연결 도중 장애가 발생했습니다. 잠시 후 다시 시도해 주세요.</p></body></html>`);
         return;
       }
 
@@ -1197,7 +1202,7 @@ function startServer() {
         let template = await loadIndexTemplate();
 
         const meta404 = `
-          <title>글을 찾을 수 없습니다 | AURA Webzine</title>
+          <title>글을 찾을 수 없습니다 | 다운나라샵</title>
           <meta name="robots" content="noindex, follow">
           <link rel="canonical" href="${canonicalUrl}">
         `;
@@ -1227,9 +1232,8 @@ function startServer() {
       let template = await loadIndexTemplate();
 
       const postTitle = blogData.title || "Untitled Article";
-      const postSummary = blogData.summary || "Bespoke Editorial Article";
-      const coverImageId = blogData.sections?.[0]?.imageId || "";
-      const postImageUrl = coverImageId ? `${CANONICAL_BASE_URL}/api/images/${coverImageId}/public` : '';
+      const postSummary = blogData.metaDescription || blogData.summary || "다운나라샵 콘텐츠";
+      const postImageUrl = (blogData.sections||[]).map(articleImage).find(Boolean)||'';
       const publishedDateIso = new Date(blogData.createdAt || Date.now()).toISOString();
       const modifiedDateIso = new Date(blogData.updatedAt || Date.now()).toISOString();
       const authorName = blogData.authorName || 'Official Editor';
@@ -1252,54 +1256,55 @@ function startServer() {
         },
         "publisher": {
           "@type": "Organization",
-          "name": "AURA Webzine",
+          "name": "다운나라샵",
           "url": CANONICAL_BASE_URL
         }
       };
 
       const richSeoMeta = `
-        <title>${postTitle} | AURA Webzine</title>
-        <meta name="description" content="${postSummary}">
+        <title>${articleEsc(postTitle)} | 다운나라샵</title>
+        <meta name="description" content="${articleEsc(postSummary)}">
         <link rel="canonical" href="${canonicalUrl}">
         <meta property="og:type" content="article">
-        <meta property="og:title" content="${postTitle}">
-        <meta property="og:description" content="${postSummary}">
-        <meta property="og:image" content="${postImageUrl}">
+        <meta property="og:title" content="${articleEsc(postTitle)}">
+        <meta property="og:description" content="${articleEsc(postSummary)}">
+        <meta property="og:image" content="${articleEsc(postImageUrl)}">
         <meta property="og:url" content="${canonicalUrl}">
         <meta property="article:published_time" content="${publishedDateIso}">
         <meta property="article:modified_time" content="${modifiedDateIso}">
-        <script type="application/ld+json">${JSON.stringify(schemaJson, null, 2)}</script>
+        <script type="application/ld+json">${JSON.stringify(schemaJson, null, 2).replace(/</g,'\\u003c')}</script>
       `;
 
       const relatedArticles = articles.filter(a => a.id !== postId).slice(0, 2);
       const relatedHtml = relatedArticles.map(rec => `
         <div class="rec-article" style="border: 1px solid #e5e7eb; padding: 1rem; border-radius: 0.75rem; background: #fff;">
-          <a href="/blog/${rec.id}" style="color: #111827; text-decoration: none; font-weight: bold;">
-            <h3 style="font-size: 1rem; margin: 0 0 0.5rem 0;">${rec.title}</h3>
+          <a href="/blog/${encodeURIComponent(rec.id)}" style="color: #111827; text-decoration: none; font-weight: bold;">
+            <h3 style="font-size: 1rem; margin: 0 0 0.5rem 0;">${articleEsc(rec.title)}</h3>
           </a>
-          <p style="color: #4b5563; font-size: 0.75rem; margin: 0; line-height: 1.4;">${rec.summary}</p>
+          <p style="color: #4b5563; font-size: 0.75rem; margin: 0; line-height: 1.4;">${articleEsc(rec.summary)}</p>
         </div>
       `).join('');
 
       const sectionsHtml = (blogData.sections || []).map((sec: any, idx: number) => `
         <section class="section" style="margin-bottom: 2.5rem;">
-          <h2 style="font-size: 1.25rem; font-weight: bold; margin-bottom: 1rem; color: #1f2937;">0${idx + 1} ${sec.title}</h2>
-          ${sec.imageId ? `<div style="margin: 1.5rem 0;"><img src="${CANONICAL_BASE_URL}/api/images/${sec.imageId}/public" alt="${sec.imageCaption || sec.title || 'section image'}" style="width: 100%; max-height: 480px; object-fit: cover; border-radius: 0.75rem; border: 1px solid #f3f4f6;" /></div>` : ''}
-          ${sec.imageCaption ? `<p class="caption" style="text-align: center; color: #9ca3af; font-size: 0.75rem; font-style: italic; margin-top: -1rem; margin-bottom: 1.5rem;">${sec.imageCaption}</p>` : ''}
-          <div class="content" style="color: #4b5563; font-size: 0.95rem; line-height: 1.7; white-space: pre-line;">${sec.content || ''}</div>
+          <h2 style="font-size: 1.25rem; font-weight: bold; margin-bottom: 1rem; color: #1f2937;">${articleEsc(sec.title)}</h2>
+          ${articleImage(sec) ? `<div style="margin: 1.5rem 0;"><img src="${articleEsc(articleImage(sec))}" alt="${articleEsc(sec.imageCaption || sec.title || 'section image')}" style="width: 100%; max-height: 480px; object-fit: cover; border-radius: 0.75rem; border: 1px solid #f3f4f6;" /></div>` : ''}
+          ${sec.imageCaption ? `<p class="caption" style="text-align: center; color: #9ca3af; font-size: 0.75rem; font-style: italic; margin-top: -1rem; margin-bottom: 1.5rem;">${articleEsc(sec.imageCaption)}</p>` : ''}
+          <div class="content" style="color: #4b5563; font-size: 0.95rem; line-height: 1.7; white-space: pre-line;">${articleEsc(sec.content || '')}</div>
         </section>
       `).join('');
 
       const serverArticleHtml = `
+        ${contentNav}
         <div class="max-w-4xl mx-auto py-8" style="padding: 2rem; font-family: sans-serif;">
           <article class="blog-post">
             <header style="margin-bottom: 2rem;">
               <div class="meta" style="color: #9ca3af; font-size: 0.75rem; font-weight: bold; margin-bottom: 0.5rem; text-transform: uppercase;">
-                <span>AURA EDITORIAL WEBZINE</span> · 
+                <span>다운나라샵 콘텐츠</span> · 
                 <span>${new Date(blogData.updatedAt || blogData.createdAt).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
               </div>
-              <h1 style="font-size: 2rem; font-weight: bold; line-height: 1.3; color: #111827; margin-bottom: 1rem;">${postTitle}</h1>
-              <p class="summary" style="font-size: 1.1rem; color: #4b5563; line-height: 1.6; border-left: 4px solid #e5e7eb; padding-left: 1rem; font-style: italic;">${postSummary}</p>
+              <h1 style="font-size: 2rem; font-weight: bold; line-height: 1.3; color: #111827; margin-bottom: 1rem;">${articleEsc(postTitle)}</h1>
+              <p class="summary" style="font-size: 1.1rem; color: #4b5563; line-height: 1.6; border-left: 4px solid #e5e7eb; padding-left: 1rem; font-style: italic;">${articleEsc(blogData.summary||postSummary)}</p>
             </header>
             <hr style="border: 0; border-top: 1px solid #e5e7eb; margin-bottom: 2.5rem;" />
             <div class="sections">
@@ -1307,13 +1312,13 @@ function startServer() {
             </div>
             <hr style="border: 0; border-top: 1px solid #e5e7eb; margin-top: 2.5rem; margin-bottom: 2rem;" />
             <div class="related-posts" style="margin-bottom: 2.5rem;">
-              <h4 style="font-size: 0.875rem; font-weight: bold; color: #1f2937; text-transform: uppercase; margin-bottom: 1rem;">이 시간 인기 추천 아티클</h4>
+              <h4 style="font-size: 0.875rem; font-weight: bold; color: #1f2937; text-transform: uppercase; margin-bottom: 1rem;">관련 콘텐츠</h4>
               <div class="related-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1.5rem;">
                 ${relatedHtml}
               </div>
             </div>
             <div class="tags" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-              ${(blogData.seoTags || []).map((tag: string) => `<span style="font-size: 0.75rem; color: #9ca3af; background: #f3f4f6; padding: 0.25rem 0.75rem; border-radius: 9999px;">#${tag}</span>`).join(' ')}
+              ${(blogData.seoTags || []).map((tag: string) => `<span style="font-size: 0.75rem; color: #9ca3af; background: #f3f4f6; padding: 0.25rem 0.75rem; border-radius: 9999px;">#${articleEsc(tag)}</span>`).join(' ')}
             </div>
           </article>
         </div>
@@ -1326,12 +1331,12 @@ function startServer() {
       template = template.replace(/<meta property="article:[^>]*>/g, '');
       template = template.replace('<head>', `<head>${richSeoMeta}`);
       template = template.replace('<div id="root"></div>', `<div id="root">${serverArticleHtml}</div>`);
-      template = template.replace('<body>', `<body><script>window.__PRELOADED_BLOG__ = ${JSON.stringify(blogData)};</script>`);
+      template = template.replace('<body>', `<body><script>window.__PRELOADED_BLOG__ = ${JSON.stringify(blogData).replace(/</g,'\\u003c')};</script>`);
 
       res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
     } catch (err: any) {
       console.error("Dynamic blog error:", err);
-      res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | AURA Webzine</title></head><body><h1>서버 오류</h1><p>콘텐츠를 가져오는 과정에서 기술적 오류가 발생했습니다.</p></body></html>`);
+      res.status(500).send(`<!DOCTYPE html><html><head><title>서버 오류 | 다운나라샵</title></head><body><h1>서버 오류</h1><p>콘텐츠를 가져오는 과정에서 기술적 오류가 발생했습니다.</p></body></html>`);
     }
   });
 
