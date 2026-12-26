@@ -32,14 +32,15 @@ async function verified(req:Request,config:any,admin=false){
  if(!response.ok)return null;
  const user=(await response.json()).users?.[0];
  if(!user?.localId||user.disabled||!user.email|| (admin&&!adminEmails.includes(user.email)))return null;
+ if(admin){const match=user.localId==='7iLRc6oDjuPcxRqZTqe3RcoUarF2';console.info('[DOWNNARA_DB] existing admin UID matches',match);if(!match)return null;}
  return user;
  }catch{return null;}
 }
 const rate=new Map<string,{time:number,count:number}>();
 function allowed(uid:string){const n=Date.now(),r=rate.get(uid);if(!r||n-r.time>60000){if(rate.size>5000)rate.clear();rate.set(uid,{time:n,count:1});return true;}if(r.count>=5)return false;r.count++;return true;}
 let cached:{at:number;data:any[];ok:boolean}|null=null;
-async function publicDocs(db:Firestore){
- if(cached&&Date.now()-cached.at<4000)return cached;
+async function publicDocs(db:Firestore,fresh=false){
+ if(!fresh&&cached&&Date.now()-cached.at<4000)return cached;
  try{const snapshot=await getDocs(query(pathFor(db),where('status','==','published'),where('visibility','==','public')));return cached={at:Date.now(),data:snapshot.docs.filter(d=>d.id.startsWith('dnshop-')&&d.data().shopNamespace===SHOP_NAMESPACE).map(d=>({id:d.id.slice(7),...d.data()})),ok:true};}
  catch{return {at:Date.now(),data:[],ok:false};}
 }
@@ -62,15 +63,36 @@ function fireValue(v:any):any {
  return {nullValue:null};
 }
 function fireFields(v:Record<string,any>):Record<string,any>{return Object.fromEntries(Object.entries(v).filter(([,x])=>x!==undefined).map(([k,x])=>[k,fireValue(x)]));}
+// Use the same verified Firebase user and Firestore createDocument endpoint. Each document has a
+// stable ID, so retries cannot overwrite existing data. No service account or new auth is used.
 async function writeShopRecords(req:Request,config:any,records:any[]){
  const token=req.headers.authorization?.replace(/^Bearer /i,'');
+ if(!token)throw Error('기존 관리자 로그인 필요');
  const dbId=config.firestoreDatabaseId||'(default)';
- const name='projects/'+config.projectId+'/databases/'+dbId;
- const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(config.projectId)+'/databases/'+encodeURIComponent(dbId)+'/documents:commit';
- const writes=records.map(record=>({update:{name:name+'/documents/downshopContent/'+shopDocId(record.id),fields:fireFields(record)},currentDocument:{exists:false}}));
- const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({writes}),signal:AbortSignal.timeout(20000)});
- if(!r.ok){let code='';try{code=String((await r.json()).error?.status||'');}catch{}console.warn('[DOWNNARA_DB] Firebase commit rejected',r.status,code);throw new Error(r.status===403?'기존 Firebase 보안 규칙이 관리자 쓰기를 허용하지 않습니다. 설정은 변경하지 않았습니다.':r.status===409||code==='ALREADY_EXISTS'?'이미 등록된 항목입니다. 다시 조회해 주세요.':'Firebase 저장 실패 ('+r.status+')');}
- cached=null;
+ const base='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(config.projectId)+'/databases/'+encodeURIComponent(dbId)+'/documents/downshopContent';
+ let created=0,existing=0;
+ async function create(record:any){
+  const id=shopDocId(record.id);
+  const response=await fetch(base+'?documentId='+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({fields:fireFields(record)}),cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(response.ok){created++;return;}
+  let code='';try{code=String((await response.json()).error?.status||'');}catch{}
+  if(response.status===409||code==='ALREADY_EXISTS'){existing++;return;}
+  console.warn('[DOWNNARA_DB] createDocument rejected',response.status,code,record.kind);
+  throw Error(response.status===403?'Firebase 보안 규칙이 기존 관리자 쓰기를 거부했습니다.':response.status===401?'관리자 인증이 만료되었습니다. 기존 계정으로 다시 로그인하세요.':'Firebase 문서 저장 실패 ('+response.status+')');
+ }
+ try{for(let i=0;i<records.length;i+=5){const settled=await Promise.allSettled(records.slice(i,i+5).map(create));const failed=settled.find(x=>x.status==='rejected');if(failed&&failed.status==='rejected')throw failed.reason;}}finally{cached=null;}
+ console.info('[DOWNNARA_DB] createDocument confirmed',created,existing);
+ return {created,existing};
+}
+const dailyKinds=['쇼핑뉴스','신제품','특가'] as const;
+function kstHour(){return Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',hourCycle:'h23'}).format(new Date()));}
+function dailyNewsId(day:string,kind:string){return 'dnnews-'+createHash('sha256').update('daily:'+day+':'+kind).digest('hex').slice(0,24);}
+function newsRecord(n:any,ownerId:string,id=n.id){return {id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),image:newsImage(String(n.tags?.[0]||'쇼핑뉴스')),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId,day:dayKey(),sections:[]};}
+async function generateBrief(n:News,generate:Model){
+ const r=await generate('gemini-3.8-flash','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
+ const data=JSON.parse(r.text||'{}');
+ if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
+ return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
 export function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
@@ -80,22 +102,50 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   const url=views[selected]||'/';
   res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
  });
- app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-visit'}));
+ app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-session-daily-08-kst'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
  app.post('/api/downshop/seed',async(req,res)=>{
   const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});
-  try{const existing=await publicDocs(db);if(!existing.ok)return res.status(503).json({error:'기존 상품 조회 실패. 덮어쓰지 않도록 등록을 중지했습니다.'});
+  try{const existing=await publicDocs(db,true);if(!existing.ok)return res.status(503).json({error:'기존 상품 조회 실패. 덮어쓰지 않도록 등록을 중지했습니다.'});
    const ids=new Set(existing.data.filter(d=>d.kind==='product').map(d=>d.id));
-   const records=catalog.filter(p=>!ids.has(p.id)).map(p=>({...p,kind:'product',shopNamespace:SHOP_NAMESPACE,status:'published',visibility:'public',ownerId:u.localId,offers:[],history:[],sections:[],updatedAt:new Date().toISOString()}));
-   if(records.length)await writeShopRecords(req,config,records);res.json({created:records.length});
+   const records=catalog.filter(p=>!ids.has(p.id)).slice(0,20).map(p=>({...p,kind:'product',shopNamespace:SHOP_NAMESPACE,status:'published',visibility:'public',ownerId:u.localId,offers:[],history:[],sections:[],updatedAt:new Date().toISOString()}));
+   const result=records.length?await writeShopRecords(req,config,records):{created:0,existing:0};res.json({...result,done:ids.size+result.created+result.existing>=catalog.length,total:catalog.length});
   }catch(e:any){res.status(403).json({error:String(e.message||'Firebase 저장 실패')});}
  });
  app.post('/api/downshop/publish',async(req,res)=>{
   const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});
   const n=req.body?.item;
   if(!n||typeof n.url!=='string'||!/^https:\/\/news\.google\.com\//.test(n.url)||n.id!=='dnnews-'+createHash('sha256').update(n.url).digest('hex').slice(0,24)||typeof n.title!=='string'||typeof n.summary!=='string'||typeof n.body!=='string'||!n.title.trim()||!n.body.trim())return res.status(400).json({error:'유효한 Google 뉴스 브리핑이 필요합니다.'});
-  try{await writeShopRecords(req,config,[{id:n.id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),image:newsImage(String(n.tags?.[0]||'쇼핑뉴스')),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId:u.localId,day:dayKey(),sections:[]}]);res.json({published:true,id:n.id});}
+  try{const result=await writeShopRecords(req,config,[newsRecord(n,u.localId)]);res.json({published:true,id:n.id,already:result.existing>0});}
   catch(e:any){res.status(403).json({error:String(e.message||'Firebase 발행 실패')});}
+ });
+ // The same authenticated administrator triggers the due daily slot; deterministic slots and
+ // Firestore create preconditions prevent duplicate articles on reload or concurrent sessions.
+ app.post('/api/downshop/daily-run',async(req,res)=>{
+  const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});
+  const day=dayKey();const kind=String(req.body?.kind||'');
+  if(!dailyKinds.includes(kind as any))return res.status(400).json({error:'올바른 발행 분류가 필요합니다.'});
+  if(kstHour()<8)return res.json({status:'not_due',day,kind});
+  try{
+   const current=await publicDocs(db,true);if(!current.ok)return res.status(503).json({error:'기존 발행 기록 확인 실패. 중복 방지를 위해 중지했습니다.'});
+   const news=current.data.filter(safeNews);const today=news.filter(n=>n.day===day);
+   const done=today.find(n=>Array.isArray(n.tags)&&n.tags.includes(kind));
+   if(done)return res.json({status:'published',already:true,id:done.id,day,kind,count:today.length});
+   if(today.length>=3)return res.json({status:'complete',day,kind,count:today.length});
+   if(!allowed(u.localId))return res.status(429).json({error:'잠시 후 다시 시도하세요.'});
+   const pool=await newsFromGoogle(kind);const knownUrls=new Set(news.map(n=>n.url));
+   const candidate=pool.find(n=>!knownUrls.has(n.url));
+   if(!candidate)return res.status(409).json({error:'중복되지 않는 최신 뉴스 후보가 없습니다.'});
+   const brief=await generateBrief(candidate,generate);
+   const latest=await publicDocs(db,true);if(!latest.ok)return res.status(503).json({error:'발행 기록 확인 실패'});
+   const recent=latest.data.filter(safeNews);const todayLatest=recent.filter(n=>n.day===day);
+   if(recent.some(n=>n.url===candidate.url))return res.status(409).json({error:'이미 발행된 원문입니다. 다음 실행에서 새 기사를 찾습니다.'});
+   if(todayLatest.length>=3||todayLatest.some(n=>Array.isArray(n.tags)&&n.tags.includes(kind)))return res.json({status:'complete',day,kind,count:todayLatest.length});
+   const record=newsRecord(brief,u.localId,dailyNewsId(day,kind));
+   if(record.day!==day)return res.status(409).json({error:'날짜가 변경되어 다음 실행에서 발행합니다.'});
+   const result=await writeShopRecords(req,config,[record]);
+   return res.json({status:'published',id:record.id,already:result.existing>0,day,kind,count:todayLatest.length+1});
+  }catch(e:any){return res.status(502).json({error:String(e.message||'자동 발행 실패. 다음 실행에서 다시 시도합니다.')});}
  });
  app.get('/api/downshop/news',async(_req,res)=>res.json({items:await allNews(db)}));
  app.post('/api/downshop/ask',async(req,res)=>{
@@ -117,10 +167,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
    const existing=Array.isArray(req.body?.exclude)?req.body.exclude.slice(0,500):[];
    const n=pool.find(x=>x.id===req.body?.id&&!existing.includes(x.id))||pool.find(x=>!existing.includes(x.id));
    if(!n)return res.status(409).json({error:'새로운 기사 후보가 없습니다.'});
-   const r=await generate('gemini-3.8-flash','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
-   const data=JSON.parse(r.text||'{}');
-   if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
-   res.json({item:{...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true}});
+   res.json({item:await generateBrief(n,generate)});
   }catch{res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
  });
  function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
