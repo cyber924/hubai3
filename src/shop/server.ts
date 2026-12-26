@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {collection,getDocs,query,where,doc,getDoc,type Firestore} from 'firebase/firestore';
-import {catalog,SHOP_URL,adminEmails,type News,type Product,offers,lookup,won,dayKey} from './catalog';
+import {catalog,SHOP_URL,adminEmails,newsImage,type News,type Product,offers,lookup,won,dayKey} from './catalog';
 
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const unxml=(s:string)=>s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>{const x=Number(n);return x<=0x10ffff?String.fromCodePoint(x):'';}).replace(/<[^>]*>/g,'').trim();
 const feeds:Record<string,string>={'쇼핑뉴스':'쇼핑 소비자 신제품','신제품':'가전 디지털 신제품 출시','특가':'쇼핑 할인 행사 특가'};
-const pathFor=(db:Firestore)=>collection(db,'publishedContents');
+const pathFor=(db:Firestore)=>collection(db,'downshopContent');
 const SHOP_NAMESPACE='downnara-shop';
 const shopDocId=(id:string)=>'dnshop-'+id;
 type Model=(m:string,c:any,config:any)=>Promise<any>;
@@ -47,7 +47,7 @@ async function allNews(db:Firestore){return (await publicDocs(db)).data.filter(s
 async function publicCatalog(db:Firestore){
  const records=await publicDocs(db);
  const map=new Map(records.data.filter(d=>d.kind==='product').map(d=>[d.id,d]));
- const products=catalog.map(p=>{const d=map.get(p.id);if(!d)return p;const merged:Product={...p,details:typeof d.details==='string'?d.details.slice(0,20000):'',image:typeof d.image==='string'&&(/^https:\/\//.test(d.image)||/^\/api\/images\/[\w-]+\/public$/.test(d.image))?d.image:undefined,offers:Array.isArray(d.offers)?d.offers:[],history:Array.isArray(d.history)?d.history:[],updatedAt:typeof d.updatedAt==='string'?d.updatedAt:undefined};merged.offers=offers(merged);merged.history=offers({...merged,offers:merged.history});return merged;});
+ const products=catalog.map(p=>{const d=map.get(p.id);if(!d)return p;const merged:Product={...p,details:typeof d.details==='string'?d.details.slice(0,20000):'',image:typeof d.image==='string'&&(/^https:\/\//.test(d.image)||/^\/api\/images\/[\w-]+\/public$/.test(d.image))?d.image:p.image,offers:Array.isArray(d.offers)?d.offers:[],history:Array.isArray(d.history)?d.history:[],updatedAt:typeof d.updatedAt==='string'?d.updatedAt:undefined};merged.offers=offers(merged);merged.history=offers({...merged,offers:merged.history});return merged;});
  return {count:products.length,products,storedCount:map.size,dataSource:records.ok?'firebase+catalog':'catalog',pricePolicy:'관리자가 확인한 시점의 판매처 가격이며 실시간 재고·가격은 판매처에서 확인하세요.'};
 }
 function safeNews(n:any){return n&&n.kind==='news'&&n.shopNamespace===SHOP_NAMESPACE&&n.status==='published'&&n.visibility==='public'&&typeof n.title==='string'&&typeof n.summary==='string'&&/^https:\/\/news\.google\.com\//.test(n.url);}
@@ -67,7 +67,7 @@ async function writeShopRecords(req:Request,config:any,records:any[]){
  const dbId=config.firestoreDatabaseId||'(default)';
  const name='projects/'+config.projectId+'/databases/'+dbId;
  const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(config.projectId)+'/databases/'+encodeURIComponent(dbId)+'/documents:commit';
- const writes=records.map(record=>({update:{name:name+'/documents/publishedContents/'+shopDocId(record.id),fields:fireFields(record)},currentDocument:{exists:false}}));
+ const writes=records.map(record=>({update:{name:name+'/documents/downshopContent/'+shopDocId(record.id),fields:fireFields(record)},currentDocument:{exists:false}}));
  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({writes}),signal:AbortSignal.timeout(20000)});
  if(!r.ok){let code='';try{code=String((await r.json()).error?.status||'');}catch{}console.warn('[DOWNNARA_DB] Firebase commit rejected',r.status,code);throw new Error(r.status===403?'기존 Firebase 보안 규칙이 관리자 쓰기를 허용하지 않습니다. 설정은 변경하지 않았습니다.':r.status===409||code==='ALREADY_EXISTS'?'이미 등록된 항목입니다. 다시 조회해 주세요.':'Firebase 저장 실패 ('+r.status+')');}
  cached=null;
@@ -78,7 +78,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   const selected=String(req.query.view||'home');
   const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news'};
   const url=views[selected]||'/';
-  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
+  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
  });
  app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-visit'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
@@ -94,7 +94,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   const u=await verified(req,config,true);if(!u)return res.status(403).json({error:'기존 관리자 로그인 필요'});
   const n=req.body?.item;
   if(!n||typeof n.url!=='string'||!/^https:\/\/news\.google\.com\//.test(n.url)||n.id!=='dnnews-'+createHash('sha256').update(n.url).digest('hex').slice(0,24)||typeof n.title!=='string'||typeof n.summary!=='string'||typeof n.body!=='string'||!n.title.trim()||!n.body.trim())return res.status(400).json({error:'유효한 Google 뉴스 브리핑이 필요합니다.'});
-  try{await writeShopRecords(req,config,[{id:n.id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId:u.localId,day:dayKey(),sections:[]}]);res.json({published:true,id:n.id});}
+  try{await writeShopRecords(req,config,[{id:n.id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),image:newsImage(String(n.tags?.[0]||'쇼핑뉴스')),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId:u.localId,day:dayKey(),sections:[]}]);res.json({published:true,id:n.id});}
   catch(e:any){res.status(403).json({error:String(e.message||'Firebase 발행 실패')});}
  });
  app.get('/api/downshop/news',async(_req,res)=>res.json({items:await allNews(db)}));
@@ -120,7 +120,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
    const r=await generate('gemini-3.8-flash','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
    const data=JSON.parse(r.text||'{}');
    if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
-   res.json({item:{...n,title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true}});
+   res.json({item:{...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true}});
   }catch{res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
  });
  function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
@@ -133,7 +133,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   res.status(status).type('html').send(t);return true;
  }
  const org={'@context':'https://schema.org','@type':'WebSite',name:'DOWNNARA SHOP',url:SHOP_URL};
- const menu='<nav><a href="/">홈</a> · <a href="/shop">다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/chief">마일로 치프</a></nav>';
+ const menu='<nav><a href="/">홈</a> · <a href="/shop">생활다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/chief">마일로 치프</a></nav>';
  app.get(['/','/shop','/product/:id','/shopping-news','/shopping-news/:id','/compare','/saved','/chief','/shop-admin'],async(req,res,next)=>{
   if(!fs.existsSync(indexFile))return next();
   const p=req.path.startsWith('/product/')?(await publicCatalog(db)).products.find(p=>p.id===req.params.id):undefined;
@@ -145,7 +145,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   if(p){render(res,p.brand+' '+p.title+' 가격 비교 | DOWNNARA SHOP',p.type+' 구매 전 확인할 사항과 판매처 검색',SHOP_URL+req.path,menu+'<main><h1>'+esc(p.brand+' '+p.title)+'</h1><p>'+(offers(p).length?'확인 가격 '+won(offers(p)[0].price):'판매가 및 재고 확인 필요')+'</p><p>'+esc(p.details||'')+'</p><ul>'+offers(p).map(o=>'<li>'+esc(o.seller)+' '+won(o.price)+' · 확인 '+esc(o.checkedAt)+' <a href="'+esc(o.url)+'">판매처</a></li>').join('')+'</ul><a href="'+esc(lookup(p))+'">판매처 검색</a></main>',{'@context':'https://schema.org','@type':'Product',name:p.brand+' '+p.title,brand:{'@type':'Brand',name:p.brand},category:p.type,url:SHOP_URL+req.path,...(offers(p).length?{offers:offers(p).map(o=>({'@type':'Offer',priceCurrency:'KRW',price:o.price,url:o.url,seller:{'@type':'Organization',name:o.seller}}))}:{})});return;}
   if(req.path==='/shopping-news'){const ns=await allNews(db);render(res,'최신 쇼핑뉴스 | DOWNNARA SHOP','신제품 및 소비자 뉴스 브리핑',SHOP_URL+req.path,menu+'<h1>최신 쇼핑뉴스</h1>'+ns.map(n=>'<article><a href="/shopping-news/'+esc(n.id)+'">'+esc(n.title)+'</a><p>'+esc(n.summary)+'</p></article>').join(''),org);return;}
   const privatePage=['/chief','/saved','/compare','/shop-admin'].includes(req.path);
-  render(res,(req.path==='/shop'?'독립 다운샵 상품 비교':'DOWNNARA SHOP – 쇼핑과 구매의 기준'),'디지털·가전·주방·생활·뷰티·아웃도어 100개 상품 카탈로그와 쇼핑뉴스',SHOP_URL+(req.path==='/'?'':req.path),menu+'<main><h1>나에게 맞는 쇼핑의 기준</h1><p>6개 카테고리 · 100개 상품 모델 카탈로그</p><ul>'+catalog.map(p=>'<li><a href="/product/'+p.id+'">'+esc(p.brand+' '+p.title)+'</a></li>').join('')+'</ul></main>',org,privatePage);
+  render(res,(req.path==='/shop'?'생활다운샵 상품 비교':'DOWNNARA SHOP – 쇼핑과 구매의 기준'),'디지털·가전·주방·생활·뷰티·아웃도어 100개 상품 카탈로그와 쇼핑뉴스',SHOP_URL+(req.path==='/'?'':req.path),menu+'<main><h1>나에게 맞는 쇼핑의 기준</h1><p>6개 카테고리 · 100개 상품 모델 카탈로그</p><ul>'+catalog.map(p=>'<li><a href="/product/'+p.id+'">'+esc(p.brand+' '+p.title)+'</a></li>').join('')+'</ul></main>',org,privatePage);
  });
  // Keep legacy sitemap and robots on the original host; custom domain uses dedicated sitemap.
  app.get('/robots.txt',(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /shop-admin\nDisallow: /api/\nSitemap: '+SHOP_URL+'/sitemap.xml\n');});
