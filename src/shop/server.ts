@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {collection,getDocs,query,where,doc,getDoc,type Firestore} from 'firebase/firestore';
+import {hasReadableArticleBody} from '../lib/public-article';
 import {catalog,SHOP_URL,adminEmails,newsImage,type News,type Product,offers,lookup,won,dayKey} from './catalog';
 
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -95,12 +96,13 @@ async function generateBrief(n:News,generate:Model){
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
 export function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
+ app.get(['/studio','/history','/gallery','/dashboard'],(req,res)=>{const tabs:Record<string,string>={'/studio':'news','/history':'news','/gallery':'gallery','/dashboard':'overview'};res.set('X-Robots-Tag','noindex, follow').redirect(302,'/shop-admin?tab='+tabs[req.path]);});
  app.get('/api/downshop/catalog',async(_req,res)=>res.json(await publicCatalog(db)));
  app.get('/shop-preview',(req,res)=>{
   const selected=String(req.query.view||'home');
-  const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news'};
+  const views:Record<string,string>={home:'/',catalog:'/shop',detail:'/product/dn-1-01',chief:'/chief',news:'/shopping-news',content:'/webzine'};
   const url=views[selected]||'/';
-  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
+  res.type('html').send('<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,follow"><title>생활다운샵 모바일 미리보기</title><style>body{font-family:Arial,sans-serif;background:#edf2ee;color:#193b32;padding:18px;margin:0}header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:14px}a{color:#176b5b}main{display:flex;gap:12px;overflow-x:auto;align-items:flex-start}section{flex:none}h1{font-size:20px}h2{font-size:13px}iframe{border:1px solid #aabab5;border-radius:12px;display:block;background:#fff;height:760px}</style></head><body><header><h1>생활다운샵 모바일 미리보기</h1><a href="/shop-preview">홈</a><a href="/shop-preview?view=catalog">상품</a><a href="/shop-preview?view=detail">상세</a><a href="/shop-preview?view=chief">마일로 치프</a><a href="/shop-preview?view=news">뉴스</a><a href="/shop-preview?view=content">콘텐츠</a><a href="/shop-admin">관리자</a></header><main>'+[360,390,430].map(w=>'<section><h2>'+w+'px</h2><iframe title="'+w+'px" width="'+w+'" src="'+url+'"></iframe></section>').join('')+'</main></body></html>');
  });
  app.get('/api/downshop/status',(_req,res)=>res.json({service:'DOWNNARA SHOP',catalog:catalog.length,freeKeyConfigured:!!process.env.GEMINI_FREE_KEY,paidKeyConfigured:!!process.env.GEMINI_API_KEY,publication:'admin-session-daily-08-kst'}));
  app.get('/api/downshop/feed',async(req,res)=>{try{res.json({items:await newsFromGoogle(String(req.query.kind||'쇼핑뉴스'))});}catch{res.status(503).json({error:'Google 뉴스 피드를 가져오지 못했습니다. 잠시 후 다시 시도하세요.'});}});
@@ -181,7 +183,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   res.status(status).type('html').send(t);return true;
  }
  const org={'@context':'https://schema.org','@type':'WebSite',name:'DOWNNARA SHOP',url:SHOP_URL};
- const menu='<nav><a href="/">홈</a> · <a href="/shop">생활다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/chief">마일로 치프</a></nav>';
+ const menu='<nav><a href="/">홈</a> · <a href="/shop">생활다운샵</a> · <a href="/shopping-news">쇼핑뉴스</a> · <a href="/webzine">콘텐츠</a> · <a href="/chief">마일로 치프</a></nav>';
  app.get(['/','/shop','/product/:id','/shopping-news','/shopping-news/:id','/compare','/saved','/chief','/shop-admin'],async(req,res,next)=>{
   if(!fs.existsSync(indexFile))return next();
   const p=req.path.startsWith('/product/')?(await publicCatalog(db)).products.find(p=>p.id===req.params.id):undefined;
@@ -197,5 +199,5 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
  });
  // Keep legacy sitemap and robots on the original host; custom domain uses dedicated sitemap.
  app.get('/robots.txt',(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /shop-admin\nDisallow: /api/\nSitemap: '+SHOP_URL+'/sitemap.xml\n');});
- app.get('/sitemap.xml',async(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();const ns=await allNews(db);const urls=['/','/shop','/shopping-news',...catalog.map(p=>'/product/'+p.id),...ns.map(n=>'/shopping-news/'+n.id)];res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.map(p=>'<url><loc>'+esc(SHOP_URL+p)+'</loc></url>').join('')+'</urlset>');});
+ app.get('/sitemap.xml',async(req,res,next)=>{if(!String(req.headers.host).includes('downnara.shop'))return next();const ns=await allNews(db);let legacyPaths:string[]=[];try{const docs=await getDocs(query(collection(db,'publishedContents'),where('status','==','published'),where('visibility','==','public')));legacyPaths=docs.docs.filter(d=>{const a=d.data();return a.title&&hasReadableArticleBody(a)&&a.sections.some((x:any)=>x.imageId||x.imageUrl||x.image)&&!(new Date(a.updatedAt||a.createdAt||Date.now())>new Date());}).map(d=>'/blog/'+encodeURIComponent(d.id));}catch{res.status(503).type('text/plain').send('Sitemap temporarily unavailable');return;}const urls=['/','/shop','/shopping-news','/webzine',...catalog.map(p=>'/product/'+p.id),...ns.map(n=>'/shopping-news/'+n.id),...legacyPaths];res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls.map(p=>'<url><loc>'+esc(SHOP_URL+p)+'</loc></url>').join('')+'</urlset>');});
 }
