@@ -90,7 +90,7 @@ function kstHour(){return Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia
 function dailyNewsId(day:string,kind:string){return 'dnnews-'+createHash('sha256').update('daily:'+day+':'+kind).digest('hex').slice(0,24);}
 function newsRecord(n:any,ownerId:string,id=n.id){return {id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),image:newsImage(String(n.tags?.[0]||'쇼핑뉴스')),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId,day:dayKey(),sections:[]};}
 async function generateBrief(n:News,generate:Model){
- const r=await generate('gemini-3.8-flash','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
+ const r=await generate('gemini-3.5-flash-lite','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
  const data=JSON.parse(r.text||'{}');
  if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
@@ -158,7 +158,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
   const selected=catalog.filter(x=>Array.isArray(req.body?.ids)&&req.body.ids.slice(0,5).includes(x.id));
   if(!question)return res.status(400).json({error:'질문을 입력하세요.'});
   try{
-   const r=await generate('gemini-3.8-flash',question+'\n\n참고 상품(모델 후보, 실시간 가격·재고 미확인): '+JSON.stringify(selected),{systemInstruction:'사용자의 질문을 자유롭게 추론하고 한국어로 답하세요. 확정되지 않은 가격, 사양, 리뷰, 재고는 추측하여 사실로 표시하지 마세요. 사실 확인이 필요한 부분과 구매 판단 기준을 명확히 구분하세요.'});
+   const r=await generate('gemini-3.5-flash-lite',question+'\n\n참고 상품(모델 후보, 실시간 가격·재고 미확인): '+JSON.stringify(selected),{systemInstruction:'사용자의 질문을 자유롭게 추론하고 한국어로 답하세요. 확정되지 않은 가격, 사양, 리뷰, 재고는 추측하여 사실로 표시하지 마세요. 사실 확인이 필요한 부분과 구매 판단 기준을 명확히 구분하세요.'});
    res.json({answer:r.text||'응답이 없습니다.'});
   }catch{res.status(502).json({error:'AI 호출 실패. 잠시 후 다시 시도해 주세요.'});}
  });

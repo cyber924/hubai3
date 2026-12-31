@@ -369,15 +369,16 @@ async function fetchImageBase64(imageId: string): Promise<{ base64: string; mime
   return null;
 }
 
-// Helper to call Gemini model with automatic fallback to gemini-3.8-flash to ensure ZERO errors
+// Helper to call Gemini model with automatic fallback to gemini-3.5-flash-lite to ensure ZERO errors
 async function callModelWithFallback(preferredModel: string, contents: any, config: any) {
   const modelMap: Record<string, string> = {
-    'gemini-3.8-flash': 'gemini-3.8-flash',
+    'gemini-3.5-flash-lite': 'gemini-3.5-flash-lite',
+    'gemini-3.8-flash': 'gemini-3.5-flash-lite',
     'gemini-3.5-flash': 'gemini-3.5-flash',
     'gemini-2.5-flash': 'gemini-2.5-flash-preview-12-2025'
   };
 
-  const targetModel = modelMap[preferredModel] || preferredModel || 'gemini-3.8-flash';
+  const targetModel = modelMap[preferredModel] || preferredModel || 'gemini-3.5-flash-lite';
   
   try {
     console.log(`[Gemini SDK] Attempting generation with model: ${targetModel}`);
@@ -388,10 +389,10 @@ async function callModelWithFallback(preferredModel: string, contents: any, conf
     });
     return response;
   } catch (err: any) {
-    console.warn(`[Gemini SDK] Failed with model ${targetModel} due to: ${err.message}. Retrying with gemini-3.8-flash.`);
-    if (targetModel !== 'gemini-3.8-flash') {
+    console.warn(`[Gemini SDK] Failed with model ${targetModel} due to: ${err.message}. Retrying with gemini-3.5-flash-lite.`);
+    if (targetModel !== 'gemini-3.5-flash-lite') {
       const fallbackResponse = await generateFreeFirst(ai, {
-        model: 'gemini-3.8-flash',
+        model: 'gemini-3.5-flash-lite',
         contents,
         config
       });

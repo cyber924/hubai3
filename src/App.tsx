@@ -202,7 +202,7 @@ export default function App() {
   const [reviewReport, setReviewReport] = useState<any | null>(null);
 
   // SEO Optimization & Targeting States
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.8-flash');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.5-flash-lite');
   const [seoTargetPlatform, setSeoTargetPlatform] = useState<'google' | 'naver'>('google');
   const [keywordInput, setKeywordInput] = useState<string>('');
   const [seoLocationFocus, setSeoLocationFocus] = useState<string>('');
@@ -2681,7 +2681,7 @@ export default function App() {
                           onChange={(e) => setSelectedModel(e.target.value)}
                           className="w-full p-2.5 text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-neutral-900 focus:bg-white font-mono"
                         >
-                          <option value="gemini-3.8-flash">Gemini 3.8 Flash (권장: 최첨단속도)</option>
+                          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (권장: 빠른 응답)</option>
                           <option value="gemini-3.5-flash">Gemini 3.5 Flash (균형성능)</option>
                           <option value="gemini-2.5-flash">Gemini 2.5 Flash (클래식최적화)</option>
                         </select>
