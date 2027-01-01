@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {collection,getDocs,query,where,doc,getDoc,type Firestore} from 'firebase/firestore';
 import {hasReadableArticleBody} from '../lib/public-article';
-import {dailyKinds,dailyKindsFor,shopPremiumGuide,shopPremiumReady} from './premium-news';
+import {dailyKinds,dailyKindsFor,shopPremiumGuide,shopPremiumReady,completeShopPremium} from './premium-news';
 import {catalog,SHOP_URL,adminEmails,newsImage,type News,type Product,offers,lookup,won,dayKey} from './catalog';
 
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -94,6 +94,7 @@ async function generateBrief(n:News,generate:Model,premium=false){
  const r=await generate('gemini-3.5-flash-lite','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 '+(premium?'고급':'짧은')+' 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+(premium?shopPremiumGuide+'\n':'')+JSON.stringify(n),{responseMimeType:'application/json'});
  const data=JSON.parse(r.text||'{}');
  if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
+ if(premium&&!shopPremiumReady(data.body))data.body=completeShopPremium(data.body,String(n.tags[0]||'쇼핑뉴스'));
  if(premium&&!shopPremiumReady(data.body))throw Error('고급 기사 비교표, 체크리스트, FAQ 또는 본문 분량이 부족해 발행하지 않았습니다.');
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
@@ -173,7 +174,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
    const n=pool.find(x=>x.id===req.body?.id&&!existing.includes(x.id))||pool.find(x=>!existing.includes(x.id));
    if(!n)return res.status(409).json({error:'새로운 기사 후보가 없습니다.'});
    res.json({item:await generateBrief(n,generate,req.body?.premium===true)});
-  }catch{res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
+  }catch(e){console.warn('[DOWNNARA_NEWS] premium preview failed',e instanceof Error&&/고급 기사|Invalid generated news/.test(e.message)?e.message:'RSS or model response');res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
  });
  function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
   if(!fs.existsSync(indexFile))return false;
