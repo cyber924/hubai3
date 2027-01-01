@@ -4,6 +4,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {collection,getDocs,query,where,doc,getDoc,type Firestore} from 'firebase/firestore';
 import {hasReadableArticleBody} from '../lib/public-article';
+import {dailyKinds,dailyKindsFor,shopPremiumGuide,shopPremiumReady} from './premium-news';
 import {catalog,SHOP_URL,adminEmails,newsImage,type News,type Product,offers,lookup,won,dayKey} from './catalog';
 
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -85,14 +86,15 @@ async function writeShopRecords(req:Request,config:any,records:any[]){
  console.info('[DOWNNARA_DB] createDocument confirmed',created,existing);
  return {created,existing};
 }
-const dailyKinds=['쇼핑뉴스','신제품','특가'] as const;
+
 function kstHour(){return Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Seoul',hour:'2-digit',hourCycle:'h23'}).format(new Date()));}
 function dailyNewsId(day:string,kind:string){return 'dnnews-'+createHash('sha256').update('daily:'+day+':'+kind).digest('hex').slice(0,24);}
 function newsRecord(n:any,ownerId:string,id=n.id){return {id,title:n.title.slice(0,180),summary:n.summary.slice(0,400),body:n.body.slice(0,12000),source:String(n.source||'').slice(0,150),url:n.url,sourceDate:String(n.sourceDate||''),image:newsImage(String(n.tags?.[0]||'쇼핑뉴스')),createdAt:new Date().toISOString(),tags:Array.isArray(n.tags)?n.tags.filter((t:any)=>typeof t==='string').slice(0,10):[],kind:'news',status:'published',visibility:'public',shopNamespace:SHOP_NAMESPACE,ownerId,day:dayKey(),sections:[]};}
-async function generateBrief(n:News,generate:Model){
- const r=await generate('gemini-3.5-flash-lite','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 짧은 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+JSON.stringify(n),{responseMimeType:'application/json'});
+async function generateBrief(n:News,generate:Model,premium=false){
+ const r=await generate('gemini-3.5-flash-lite','Google 뉴스 RSS의 다음 제목과 매체, 발행일만 참고해 새로운 소비자 관점의 '+(premium?'고급':'짧은')+' 뉴스 브리핑을 작성하세요. 원문은 제공되지 않았으므로 제목에서 확인할 수 없는 사실, 수치, 인용, 가격을 만들지 마세요. 기사 요약은 헤드라인 범위, 이어 구매 체크포인트를 분리하세요. JSON으로 title, summary, body(문자열)를 반환하세요.\n'+(premium?shopPremiumGuide+'\n':'')+JSON.stringify(n),{responseMimeType:'application/json'});
  const data=JSON.parse(r.text||'{}');
  if(typeof data.title!=='string'||typeof data.summary!=='string'||typeof data.body!=='string'||!data.title.trim()||!data.body.trim())throw Error('Invalid generated news');
+ if(premium&&!shopPremiumReady(data.body))throw Error('고급 기사 비교표, 체크리스트, FAQ 또는 본문 분량이 부족해 발행하지 않았습니다.');
  return {...n,image:newsImage(String(n.tags[0]||'쇼핑뉴스')),title:data.title.slice(0,180),summary:data.summary.slice(0,400),body:data.body.slice(0,12000),createdAt:new Date().toISOString(),published:true};
 }
 export function registerShop(app:Express,db:Firestore,config:any,generate:Model,indexFile:string){
@@ -134,16 +136,16 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
    const news=current.data.filter(safeNews);const today=news.filter(n=>n.day===day);
    const done=today.find(n=>Array.isArray(n.tags)&&n.tags.includes(kind));
    if(done)return res.json({status:'published',already:true,id:done.id,day,kind,count:today.length});
-   if(today.length>=3)return res.json({status:'complete',day,kind,count:today.length});
+   if(today.length>=2||!dailyKindsFor(day,today.flatMap(n=>n.tags||[])).includes(kind as any))return res.json({status:'complete',day,kind,count:today.length});
    if(!allowed(u.localId))return res.status(429).json({error:'잠시 후 다시 시도하세요.'});
    const pool=await newsFromGoogle(kind);const knownUrls=new Set(news.map(n=>n.url));
    const candidate=pool.find(n=>!knownUrls.has(n.url));
    if(!candidate)return res.status(409).json({error:'중복되지 않는 최신 뉴스 후보가 없습니다.'});
-   const brief=await generateBrief(candidate,generate);
+   const brief=await generateBrief(candidate,generate,true);
    const latest=await publicDocs(db,true);if(!latest.ok)return res.status(503).json({error:'발행 기록 확인 실패'});
    const recent=latest.data.filter(safeNews);const todayLatest=recent.filter(n=>n.day===day);
    if(recent.some(n=>n.url===candidate.url))return res.status(409).json({error:'이미 발행된 원문입니다. 다음 실행에서 새 기사를 찾습니다.'});
-   if(todayLatest.length>=3||todayLatest.some(n=>Array.isArray(n.tags)&&n.tags.includes(kind)))return res.json({status:'complete',day,kind,count:todayLatest.length});
+   if(todayLatest.length>=2||!dailyKindsFor(day,todayLatest.flatMap(n=>n.tags||[])).includes(kind as any)||todayLatest.some(n=>Array.isArray(n.tags)&&n.tags.includes(kind)))return res.json({status:'complete',day,kind,count:todayLatest.length});
    const record=newsRecord(brief,u.localId,dailyNewsId(day,kind));
    if(record.day!==day)return res.status(409).json({error:'날짜가 변경되어 다음 실행에서 발행합니다.'});
    const result=await writeShopRecords(req,config,[record]);
@@ -170,7 +172,7 @@ export function registerShop(app:Express,db:Firestore,config:any,generate:Model,
    const existing=Array.isArray(req.body?.exclude)?req.body.exclude.slice(0,500):[];
    const n=pool.find(x=>x.id===req.body?.id&&!existing.includes(x.id))||pool.find(x=>!existing.includes(x.id));
    if(!n)return res.status(409).json({error:'새로운 기사 후보가 없습니다.'});
-   res.json({item:await generateBrief(n,generate)});
+   res.json({item:await generateBrief(n,generate,req.body?.premium===true)});
   }catch{res.status(502).json({error:'RSS 또는 Gemini 기사 생성 실패. 미발행 상태를 유지합니다.'});}
  });
  function render(res:any,title:string,desc:string,url:string,body:string,schema:any,noindex=false,status=200){
